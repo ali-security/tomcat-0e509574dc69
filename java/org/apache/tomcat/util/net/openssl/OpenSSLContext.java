@@ -42,6 +42,7 @@ import javax.net.ssl.X509TrustManager;
 import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
 import org.apache.tomcat.jni.CertificateVerifier;
+import org.apache.tomcat.jni.Library;
 import org.apache.tomcat.jni.Pool;
 import org.apache.tomcat.jni.SSL;
 import org.apache.tomcat.jni.SSLConf;
@@ -383,12 +384,6 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
             // Set certificate chain file
             SSLContext.setCertificateChainFile(ctx,
                     SSLHostConfig.adjustRelativePath(certificate.getCertificateChainFile()), false);
-            // Set revocation
-            SSLContext.setCARevocation(ctx,
-                    SSLHostConfig.adjustRelativePath(
-                            sslHostConfig.getCertificateRevocationListFile()),
-                    SSLHostConfig.adjustRelativePath(
-                            sslHostConfig.getCertificateRevocationListPath()));
         } else {
             String alias = certificate.getCertificateKeyAlias();
             X509KeyManager x509KeyManager = certificate.getCertificateKeyManager();
@@ -411,6 +406,33 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 SSLContext.addChainCertificateRaw(ctx, chain[i].getEncoded());
             }
         }
+        // Set revocation
+        if (certificate.getCertificateFile() != null || isCrlSupportedForKeystoreCertificate()) {
+            SSLContext.setCARevocation(ctx,
+                    SSLHostConfig.adjustRelativePath(
+                            sslHostConfig.getCertificateRevocationListFile()),
+                    SSLHostConfig.adjustRelativePath(
+                            sslHostConfig.getCertificateRevocationListPath()));
+        } else if (sslHostConfig.getCertificateRevocationListFile() != null ||
+                sslHostConfig.getCertificateRevocationListPath() != null) {
+            log.warn(sm.getString("openssl.crlNativeTooOld", Integer.toString(Library.TCN_MAJOR_VERSION) + "." +
+                    Library.TCN_MINOR_VERSION + "." + Library.TCN_PATCH_VERSION));
+        }
+    }
+
+
+    /*
+     * Seal: tomcat-native 1.2.21 and earlier crash the JVM when a CRL is set
+     * (tcnative bug 63500, fixed in 1.2.22). 9.0.21 accepts tomcat-native from
+     * 1.2.14 and never loaded the CRL for a keystore (JKS/PKCS12) certificate,
+     * so on those versions keep 9.0.21's behaviour for keystore certificates
+     * rather than crash at connector start. Upstream needs a tomcat-native
+     * that is not affected.
+     */
+    private static boolean isCrlSupportedForKeystoreCertificate() {
+        return Library.TCN_MAJOR_VERSION > 1 || Library.TCN_MAJOR_VERSION == 1 &&
+                (Library.TCN_MINOR_VERSION > 2 ||
+                        Library.TCN_MINOR_VERSION == 2 && Library.TCN_PATCH_VERSION >= 22);
     }
 
 
